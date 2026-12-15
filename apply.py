@@ -26,3 +26,4 @@ for flag,key in [('showRelatedItems','show_next_video_key'),('showComments','sho
     patch(detail,f'{flag} = prefs.getBoolean(getString(R.string.{key}), true);',flag+' = false;')
     patch(detail,flag+' = sharedPreferences.getBoolean(key, true);',flag+' = false;')
 patch(detail,'NavigationHelper.openChannelFragment(getFM(), currentInfo.getServiceId(),\n                    subChannelUrl, subChannelName);','android.widget.Toast.makeText(requireContext(), "Channel browsing is off in Study Tube", 0).show();')
+patch(main/'res/layout/activity_main.xml','android:layout_marginTop="?attr/actionBarSize"','android:layout_marginTop="0dp"')

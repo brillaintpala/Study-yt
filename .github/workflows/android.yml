@@ -15,11 +15,15 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-java@v5
         with: {distribution: temurin, java-version: '21', cache: gradle}
+      - name: Check academic classifier
+        run: |
+          javac -d /tmp/study-check overlay/LectureModel.java tests/LectureModelTest.java
+          java -cp /tmp/study-check LectureModelTest
       - run: python apply.py upstream
       - run: |
           cd upstream
           ./gradlew :app:assembleRelease -DskipFormatKtlint > ../buildlog 2>&1 || {
-            tail -100 ../buildlog | grep -v '^> Task' | grep -v '^$' | head -9 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E "error:|^e: |^\* What went wrong:|^Execution failed|^Could not|^   >|^> |^ERROR:" ../buildlog | grep -v "^> Task" | tail -9 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
           cp app/build/outputs/apk/release/*.apk ../StudyTube.apk
@@ -36,4 +40,4 @@ jobs:
         with: {name: StudyTube}
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create v0.2.0 StudyTube.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Study Tube 0.2 · Native Android' --notes 'Native NewPipe 0.29.3 derivative. Tablet grid, local metadata classifier, multi-page search and native player. Separate app ID. Test signed, not device tested; classification is not guaranteed.'
+        run: gh release create v0.2.1 StudyTube.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Study Tube 0.2.1 · Native Android' --notes 'Native NewPipe 0.29.3 derivative. Tablet grid, local metadata classifier, multi-page search and native player. Separate app ID. Test signed, not device tested; classification is not guaranteed.'
