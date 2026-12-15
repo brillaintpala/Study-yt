@@ -1,5 +1,4 @@
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }
--keep class org.mozilla.javascript.** { *; }
 -dontwarn javax.annotation.**
 -dontwarn java.awt.**
 -dontwarn javax.script.**
@@ -16,3 +15,4 @@
 -dontwarn java.nio.file.attribute.**
 -dontwarn javax.naming.**
 -dontwarn javax.xml.stream.**
+-dontwarn jdk.dynalink.**
