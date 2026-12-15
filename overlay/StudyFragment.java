@@ -115,26 +115,7 @@ public final class StudyFragment extends Fragment {
     brand.setTypeface(Typeface.DEFAULT_BOLD);
     brand.setLetterSpacing(-.045f);
     if (tablet) bar.addView(brand);
-    loTextView menu = text(" Open ▾", 14, INK);
-    menu.setGravity(Gravity.CENTER);
-    menu.setContentDescription("Choose player or download app");
-    bar.addView(menu, -2, dp(48));
-    menu.setOnClickListener(v -> {
-      PopupMenu m = new PopupMenu(requireContext(), v);
-      for (int j = 0; j < apps.length; j++) m.getMenu().add(
-        0,
-        j,
-        0,
-        (j == target ? "✓ " : "") + apps[j]
-      );
-      m.setOnMenuItemClickListener(item -> {
-        target = item.getItemId();
-        menu.setText(" " + apps[target].split(" ")[0] + " ▾");
-        return true;
-      });
-      m.show();
-    });
-    go.setOnClickListener(v -> select(0));
+    logo.setOnClickListener(v -> select(0));
     brand.setOnClickListener(v -> select(0));
     input = new EditText(requireContext());
     input.setSingleLine();
