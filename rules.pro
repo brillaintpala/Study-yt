@@ -1,3 +1,12 @@
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }
 -keep class org.mozilla.javascript.** { *; }
 -dontwarn javax.annotation.**
+-dontwarn java.awt.**
+-dontwarn javax.script.**
+-dontwarn javax.lang.model.**
+-dontwarn java.lang.management.**
+-dontwarn java.lang.invoke.**
+-dontwarn java.beans.**
+-dontwarn java.lang.ClassValue
+-dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn org.jspecify.annotations.**
