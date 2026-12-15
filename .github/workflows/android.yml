@@ -40,4 +40,4 @@ jobs:
         with: {name: StudyTube}
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create v0.2.1 StudyTube.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Study Tube 0.2.1 · Native Android' --notes 'Native NewPipe 0.29.3 derivative. Tablet grid, local metadata classifier, multi-page search and native player. Separate app ID. Test signed, not device tested; classification is not guaranteed.'
+        run: gh release create v0.3.0 StudyTube.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Study Tube 0.3.0 · Native Android' --notes 'Native NewPipe 0.29.3 derivative. On-demand paging, check before playback, optional NVIDIA review and external app handoff. Separate app ID. Test signed, not device tested; classification is not guaranteed.'

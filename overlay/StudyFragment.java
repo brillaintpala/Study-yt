@@ -1,8 +1,10 @@
 package org.schabi.newpipe;
 
+import android.app.AlertDialog;
 import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.*;
 import android.view.*;
 import android.view.inputmethod.*;
@@ -13,7 +15,9 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 import org.schabi.newpipe.extractor.Image;
+import org.schabi.newpipe.extractor.Page;
 import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.search.SearchExtractor;
 import org.schabi.newpipe.extractor.stream.*;
 import org.schabi.newpipe.player.playqueue.SinglePlayQueue;
 import org.schabi.newpipe.util.NavigationHelper;
@@ -110,7 +114,27 @@ public final class StudyFragment extends Fragment {
     TextView brand = text(" Study Tube  ", tablet ? 22 : 17, INK);
     brand.setTypeface(Typeface.DEFAULT_BOLD);
     brand.setLetterSpacing(-.045f);
-    bar.addView(brand);
+    if (tablet) bar.addView(brand);
+    loTextView menu = text(" Open ▾", 14, INK);
+    menu.setGravity(Gravity.CENTER);
+    menu.setContentDescription("Choose player or download app");
+    bar.addView(menu, -2, dp(48));
+    menu.setOnClickListener(v -> {
+      PopupMenu m = new PopupMenu(requireContext(), v);
+      for (int j = 0; j < apps.length; j++) m.getMenu().add(
+        0,
+        j,
+        0,
+        (j == target ? "✓ " : "") + apps[j]
+      );
+      m.setOnMenuItemClickListener(item -> {
+        target = item.getItemId();
+        menu.setText(" " + apps[target].split(" ")[0] + " ▾");
+        return true;
+      });
+      m.show();
+    });
+    go.setOnClickListener(v -> select(0));
     brand.setOnClickListener(v -> select(0));
     input = new EditText(requireContext());
     input.setSingleLine();
@@ -128,6 +152,25 @@ public final class StudyFragment extends Fragment {
     go.setBackgroundColor(0);
     go.setContentDescription("Search");
     bar.addView(go, dp(44), dp(48));
+    TextView menu = text(" Open ▾", 14, INK);
+    menu.setGravity(Gravity.CENTER);
+    menu.setContentDescription("Choose player or download app");
+    bar.addView(menu, -2, dp(48));
+    menu.setOnClickListener(v -> {
+      PopupMenu m = new PopupMenu(requireContext(), v);
+      for (int j = 0; j < apps.length; j++) m.getMenu().add(
+        0,
+        j,
+        0,
+        (j == target ? "✓ " : "") + apps[j]
+      );
+      m.setOnMenuItemClickListener(item -> {
+        target = item.getItemId();
+        menu.setText(" " + apps[target].split(" ")[0] + " ▾");
+        return true;
+      });
+      m.show();
+    });
     go.setOnClickListener(v -> {
       String s = input.getText().toString().trim();
       if (s.isEmpty()) return;
@@ -188,7 +231,12 @@ public final class StudyFragment extends Fragment {
     status.setGravity(Gravity.CENTER);
     status.setPadding(dp(12), dp(12), dp(12), dp(12));
     content.addView(status, -1, -2);
-    status.setOnClickListener(v -> load());
+    status.setOnClickListener(v -> {
+      if (feed != null && !feed.busy) {
+        feed.paused = false;
+        feed.more();
+      }
+    });
     grid = new GridView(requireContext());
     grid.setPadding(dp(10), 0, dp(10), dp(72));
     grid.setClipToPadding(false);
@@ -203,6 +251,22 @@ public final class StudyFragment extends Fragment {
         : 1
     );
     grid.setAdapter(new Cards());
+    grid.setOnScrollListener(
+      new AbsListView.OnScrollListener() {
+        public void onScrollStateChanged(AbsListView view, int state) {}
+
+        public void onScroll(
+          AbsListView view,
+          int first,
+          int visible,
+          int count
+        ) {
+          if (
+            feed != null && count > 0 && first + visible + 5 >= count
+          ) feed.more();
+        }
+      }
+    );
     content.addView(grid, fill(true));
     if (topic < 0) input.setText(query);
     load();
@@ -237,6 +301,7 @@ public final class StudyFragment extends Fragment {
       t.setBackground(round(on ? INK : PANEL, 9));
       t.setTextColor(on ? Color.BLACK : INK);
     }
+    feed = null;
     grid.setSelection(0);
     if (!home) {
       input.setText("");
@@ -244,65 +309,229 @@ public final class StudyFragment extends Fragment {
       return;
     }
     display(List.of(), "Finding lectures…");
-    String q = query;
-    boolean all = topic == 0;
-    pool.execute(() -> search(ticket, q, all));
+    feed = new Feed(
+      ticket,
+      topic == 0
+        ? new String[] {
+            query,
+            "NEET biology one shot",
+            "class 12 maths lecture",
+            "university lectures",
+          }
+        : new String[] { query }
+    );
+    feed.more();
   }
 
-  private void search(int ticket, String q, boolean all) {
-    Map<String, StreamInfoItem> hits = new LinkedHashMap<>();
-    int successes = 0;
-    String[] variants = all
-      ? new String[] { q, "NEET biology one shot", "class 12 maths lecture" }
-      : new String[] { q, q + " lecture", q + " class 12 one shot" };
-    for (String term : variants) {
-      if (ticket != generation) return;
-      try {
-        var extractor = ServiceList.YouTube.getSearchExtractor(term);
-        extractor.fetchPage();
-        var page = extractor.getInitialPage();
-        for (int n = 0; n < 3; n++) {
-          successes++;
-          for (Object x : page.getItems())
+  private Feed feed;
+
+  private final class Feed {
+
+    final int ticket;
+    final String[] terms;
+    final SearchExtractor[] searches;
+    final Page[] pages;
+    final boolean[] ended;
+    final Set<String> seen = new HashSet<>();
+    int current;
+    boolean busy, paused;
+
+    Feed(int ticket, String[] terms) {
+      this.ticket = ticket;
+      this.terms = terms;
+      searches = new SearchExtractor[terms.length];
+      pages = new Page[terms.length];
+      ended = new boolean[terms.length];
+    }
+
+    void more() {
+      if (busy || paused || ticket != generation) return;
+      int n = 0;
+      while (ended[current] && n++ < terms.length)
+        current = (current + 1) % terms.length;
+      if (ended[current]) {
+        if (rows.isEmpty()) message("No videos found");
+        return;
+      }
+      busy = true;
+      int slot = current;
+      pool.execute(() -> {
+        if (ticket != generation) return;
+        try {
+          SearchExtractor x = searches[slot];
+          if (x == null) {
+            x = ServiceList.YouTube.getSearchExtractor(terms[slot]);
+            x.fetchPage();
+            searches[slot] = x;
+          }
+          var part =
+            pages[slot] == null ? x.getInitialPage() : x.getPage(pages[slot]);
+          List<StreamInfoItem> add = new ArrayList<>();
+          for (Object item : part.getItems())
             if (
-              x instanceof StreamInfoItem v &&
+              item instanceof StreamInfoItem v &&
               v.getStreamType() == StreamType.VIDEO_STREAM &&
-              rank(v) > 0
-            ) hits.putIfAbsent(v.getUrl(), v);
-          if (ticket != generation) return;
-          if (!hits.isEmpty()) {
-            var snapshot = new ArrayList<>(hits.values());
+              seen.add(v.getUrl())
+            ) add.add(v);
+          boolean done =
+            !part.hasNextPage() ||
+            Objects.equals(pages[slot], part.getNextPage());
+          pages[slot] = part.getNextPage();
+          ui.post(() -> {
+            if (ticket != generation) return;
+            ended[slot] = done;
+            current = (slot + 1) % terms.length;
+            busy = false;
+            status.setVisibility(View.GONE);
+            rows.addAll(add);
+            ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
+            if (add.isEmpty()) more();
+          });
+        } catch (Exception e) {
+          ui.post(() -> {
+            if (ticket != generation) return;
+            busy = false;
+            paused = true;
+            message("Couldn’t load videos · Tap to retry");
+          });
+        }
+      });
+    }
+  }
+
+  private void message(String s) {
+    status.setText(s);
+    status.setVisibility(View.VISIBLE);
+  }
+
+  private static final String[] apps = {
+    "NewPipe (built in)",
+    "PipePipe",
+    "LibreTube",
+    "Grayjay",
+    "Seal (download)",
+  };
+  private static final String[] packages = {
+    "",
+    "InfinityLoop1309.NewPipeEnhanced",
+    "com.github.libretube",
+    "com.futo.platformplayer",
+    "com.junkfood.seal",
+  };
+  private int target;
+  private String apiKey = "";
+  private final Map<String, Boolean> reviewed = new HashMap<>();
+
+  private void decide(StreamInfoItem v) {
+    Boolean verdict = reviewed.get(v.getUrl());
+    boolean ok =
+      verdict != null
+        ? verdict
+        : LectureModel.score(
+            v.getName(),
+            v.getShortDescription(),
+            v.getDuration()
+          ) > 0;
+    if (!ok) {
+      new AlertDialog.Builder(requireContext())
+        .setTitle("Playback blocked")
+        .setMessage("This video wasn’t identified as an academic lesson.")
+        .setNegativeButton("Don’t play", null)
+        .setPositiveButton("Revise", (d, i) -> revise(v))
+        .show();
+      return;
+    }
+    if (target == 0) NavigationHelper.playOnMainPlayer(
+      (AppCompatActivity) requireActivity(),
+      new SinglePlayQueue(v)
+    );
+    else {
+      Intent intent =
+        target == 4
+          ? new Intent(Intent.ACTION_SEND)
+              .setType("text/plain")
+              .putExtra(Intent.EXTRA_TEXT, v.getUrl())
+          : new Intent(Intent.ACTION_VIEW, Uri.parse(v.getUrl()));
+      try {
+        startActivity(intent.setPackage(packages[target]));
+      } catch (ActivityNotFoundException | SecurityException e) {
+        Toast.makeText(
+          requireContext(),
+          "Install " + apps[target] + " or choose another app",
+          Toast.LENGTH_LONG
+        ).show();
+        return;
+      }
+    }
+    if (target != 4) remember("History", v, false);
+  }
+
+  private void revise(StreamInfoItem v) {
+    EditText key = new EditText(requireContext());
+    key.setInputType(129);
+    key.setHint(apiKey.isEmpty() ? "NVIDIA API key" : "Using session key");
+    if (Build.VERSION.SDK_INT >= 26) key.setImportantForAutofill(
+      View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+    );
+    new AlertDialog.Builder(requireContext())
+      .setTitle("Revise with NVIDIA AI")
+      .setMessage(
+        "Send title, description excerpt and duration to NVIDIA? Your key stays in memory for this session. Account limits or charges may apply."
+      )
+      .setView(key)
+      .setNegativeButton("Cancel", null)
+      .setPositiveButton("Review", (dialog, which) -> {
+        String entered = key.getText().toString().trim();
+        if (!entered.isEmpty()) apiKey = entered;
+        String token = apiKey;
+        if (token.isEmpty()) {
+          Toast.makeText(requireContext(), "NVIDIA key required", 0).show();
+          return;
+        }
+        int ticket = generation;
+        Toast.makeText(requireContext(), "Reviewing…", 0).show();
+        pool.execute(() -> {
+          try {
+            boolean allowed = Review.check(
+              token,
+              v.getName(),
+              v.getShortDescription(),
+              v.getDuration()
+            );
             ui.post(() -> {
-              if (ticket == generation) display(snapshot, "");
+              if (ticket != generation) return;
+              reviewed.put(v.getUrl(), allowed);
+              new AlertDialog.Builder(requireContext())
+                .setTitle(
+                  allowed
+                    ? "Academic · Tap video to open"
+                    : "Not academic · Playback blocked"
+                )
+                .setMessage(v.getName())
+                .setPositiveButton("OK", null)
+                .show();
+            });
+          } catch (Exception e) {
+            ui.post(() -> {
+              if (ticket == generation) Toast.makeText(
+                requireContext(),
+                "Review unavailable. Check key, quota or network. Decision unchanged.",
+                1
+              ).show();
             });
           }
-          if (all || hits.size() >= 24 || !page.hasNextPage() || n == 2) break;
-          page = extractor.getPage(page.getNextPage());
-        }
-      } catch (Exception e) {
-        android.util.Log.w(
-          "StudyTube",
-          "Search failed: " + e.getClass().getSimpleName()
-        );
-      }
-      if (!all && hits.size() >= 8) break;
-    }
-    String message =
-      successes == 0
-        ? "YouTube search failed. Tap to retry."
-        : "No lectures matched. Try a chapter or exam name.";
-    if (hits.isEmpty()) ui.post(() -> {
-      if (ticket == generation) display(List.of(), message);
-    });
+        });
+      })
+      .show();
   }
 
-  private int rank(StreamInfoItem v) {
-    return LectureModel.score(
-      v.getName(),
-      v.getUploaderName(),
-      v.getShortDescription(),
-      v.getDuration()
+  private String date(StreamInfoItem v) {
+    var d = v.getUploadDate();
+    if (d != null) return (
+      (d.isApproximation() ? "≈ " : "") + d.offsetDateTime().toLocalDate()
     );
+    String label = v.getTextualUploadDate();
+    return label == null || label.isEmpty() ? "Date unavailable" : label;
   }
 
   private void display(List<StreamInfoItem> list, String empty) {
@@ -327,7 +556,9 @@ public final class StudyFragment extends Fragment {
         );
         v.setUploaderName(a.getString(2));
         v.setDuration(a.getLong(3));
-        if (a.length() > 4) v.setThumbnails(
+        v.setTextualUploadDate(a.optString(5));
+        v.setShortDescription(a.optString(6));
+        if (!a.optString(4).isEmpty()) v.setThumbnails(
           List.of(
             new Image(a.getString(4), -1, -1, Image.ResolutionLevel.UNKNOWN)
           )
@@ -355,6 +586,8 @@ public final class StudyFragment extends Fragment {
           .get(v.getThumbnails().size() - 1)
           .getUrl()
       );
+      if (a.length() == 4) a.put("");
+      a.put(date(v)).put(v.getShortDescription());
       data.put(a);
       if (data.length() >= 100) break;
     }
@@ -377,70 +610,97 @@ public final class StudyFragment extends Fragment {
 
     public View getView(int i, View old, ViewGroup parent) {
       StreamInfoItem v = getItem(i);
-      LinearLayout card = line(true);
-      FrameLayout cover = new FrameLayout(requireContext()) {
-        protected void onMeasure(int w, int h) {
-          super.onMeasure(
-            w,
-            MeasureSpec.makeMeasureSpec(
-              (MeasureSpec.getSize(w) * 9) / 16,
-              MeasureSpec.EXACTLY
-            )
+      Card holder = old == null ? new Card() : (Card) old.getTag();
+      holder.bind(v);
+      return holder.card;
+    }
+
+    final class Card {
+
+      final LinearLayout card = line(true);
+      final TextView time, title, star, channel, upload;
+      final ImageView thumb;
+      StreamInfoItem video;
+
+      Card() {
+        card.setTag(this);
+        FrameLayout cover = new FrameLayout(requireContext()) {
+          protected void onMeasure(int w, int h) {
+            super.onMeasure(
+              w,
+              MeasureSpec.makeMeasureSpec(
+                (MeasureSpec.getSize(w) * 9) / 16,
+                MeasureSpec.EXACTLY
+              )
+            );
+          }
+        };
+        cover.setBackground(round(PANEL, 13));
+        cover.setClipToOutline(true);
+        card.addView(cover, -1, -2);
+        thumb = new ImageView(requireContext());
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cover.addView(thumb, -1, -1);
+        time = text("", 12, INK);
+        time.setBackground(round(0xdd000000, 4));
+        time.setPadding(dp(5), dp(2), dp(5), dp(2));
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(
+          -2,
+          -2,
+          Gravity.BOTTOM | Gravity.END
+        );
+        p.setMargins(0, 0, dp(7), dp(7));
+        cover.addView(time, p);
+        LinearLayout meta = line(false);
+        meta.setPadding(0, dp(9), 0, 0);
+        card.addView(meta, -1, -2);
+        title = text("", 15, INK);
+        title.setLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setTypeface(Typeface.create("sans-serif-medium", 0));
+        meta.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        star = text("", 24, INK);
+        star.setGravity(Gravity.CENTER);
+        meta.addView(star, dp(44), dp(46));
+        channel = text("", 13, MUTED);
+        channel.setSingleLine();
+        card.addView(channel, -1, -2);
+        LinearLayout bottom = line(false);
+        upload = text("", 12, MUTED);
+        bottom.addView(upload, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView review = text("Revise", 13, 0xff82bfff);
+        review.setGravity(Gravity.CENTER);
+        bottom.addView(review, dp(68), dp(40));
+        card.addView(bottom, -1, -2);
+        review.setOnClickListener(b -> revise(video));
+        card.setOnClickListener(b -> decide(video));
+      }
+
+      void bind(StreamInfoItem v) {
+        if (video != v) {
+          video = v;
+          CoilHelper.INSTANCE.loadThumbnail(thumb, v.getThumbnails());
+          title.setText(v.getName());
+          channel.setText(v.getUploaderName());
+          upload.setText(date(v));
+          time.setText(
+            v.getDuration() > 0
+              ? android.text.format.DateUtils.formatElapsedTime(v.getDuration())
+              : "—"
           );
         }
-      };
-      cover.setBackground(round(PANEL, 13));
-      cover.setClipToOutline(true);
-      card.addView(cover, -1, -2);
-      ImageView thumb = new ImageView(requireContext());
-      thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-      cover.addView(thumb, -1, -1);
-      CoilHelper.INSTANCE.loadThumbnail(thumb, v.getThumbnails());
-      TextView time = text(
-        android.text.format.DateUtils.formatElapsedTime(v.getDuration()),
-        12,
-        INK
-      );
-      time.setBackground(round(0xdd000000, 4));
-      time.setPadding(dp(5), dp(2), dp(5), dp(2));
-      FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(
-        -2,
-        -2,
-        Gravity.BOTTOM | Gravity.END
-      );
-      p.setMargins(0, 0, dp(7), dp(7));
-      cover.addView(time, p);
-      LinearLayout meta = line(false);
-      meta.setPadding(0, dp(9), 0, 0);
-      card.addView(meta, -1, -2);
-      TextView title = text(v.getName(), 15, INK);
-      title.setLines(2);
-      title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-      title.setTypeface(Typeface.create("sans-serif-medium", 0));
-      meta.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-      boolean saved = prefs
-        .getString("Saved", "[]")
-        .contains(JSONObject.quote(v.getUrl()));
-      TextView star = text(saved ? "★" : "☆", 24, INK);
-      star.setGravity(Gravity.CENTER);
-      star.setContentDescription(saved ? "Unsave" : "Save");
-      meta.addView(star, dp(44), dp(46));
-      star.setOnClickListener(b -> {
-        remember("Saved", v, saved);
-        if (shelf.equals("Saved")) load();
-        else notifyDataSetChanged();
-      });
-      TextView channel = text(v.getUploaderName(), 13, MUTED);
-      channel.setSingleLine();
-      card.addView(channel);
-      card.setOnClickListener(b -> {
-        remember("History", v, false);
-        NavigationHelper.playOnMainPlayer(
-          (AppCompatActivity) requireActivity(),
-          new SinglePlayQueue(v)
-        );
-      });
-      return card;
+        boolean saved = prefs
+          .getString("Saved", "[]")
+          .contains(JSONObject.quote(v.getUrl()));
+        star.setText(saved ? "★" : "☆");
+        star.setContentDescription(saved ? "Unsave" : "Save");
+        star.setOnClickListener(b -> {
+          remember("Saved", v, saved);
+          if (shelf.equals("Saved")) rows.remove(v);
+          notifyDataSetChanged();
+          if (rows.isEmpty()) message("No lectures here yet");
+        });
+      }
     }
   }
 

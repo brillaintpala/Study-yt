@@ -9,11 +9,13 @@ public class LectureModelTest {
     long duration
   ) {
     if (
-      LectureModel.score(title, channel, null, duration) > 0 != expected
+      LectureModel.score(title, null, duration) > 0 != expected
     ) throw new AssertionError(title);
   }
 
   public static void main(String[] args) {
+    check(true, "History lecture 10", "Independent", 1200);
+    check(false, "History documentary lecture", "Teacher", 1200);
     check(false, "NEET motivation class 12", "Teacher", 1100);
     check(true, "Electrostatics One-Shot", "Independent tutor", 3600);
     check(true, "JEE Advanced PYQs", "Regional Classes", 640);
@@ -21,8 +23,8 @@ public class LectureModelTest {
     check(true, "Limits and derivatives lecture 1", "New channel", 1500);
     check(true, "Plus Two Chemistry", "Local teacher", 1500);
     check(false, "Physics experiment lecture", "Independent tutor", 3600);
-    check(false, "Physics One Shot", "Mark Rober", 1500);
-    check(false, "Chemistry Lecture", "NileRed", 1800);
+    check(true, "Physics One Shot", "Mark Rober", 1500);
+    check(true, "Chemistry Lecture", "NileRed", 1800);
     check(false, "Class 10 History documentary", "School", 1500);
     check(false, "JEE topper strategy lecture", "JEE Wallah", 1800);
     check(false, "JEE PYQ", "Academy", 50);
