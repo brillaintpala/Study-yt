@@ -10,3 +10,9 @@
 -dontwarn java.lang.ClassValue
 -dontwarn org.codehaus.mojo.animal_sniffer.**
 -dontwarn org.jspecify.annotations.**
+-dontwarn javax.management.**
+-dontwarn java.lang.instrument.**
+-dontwarn java.rmi.**
+-dontwarn java.nio.file.attribute.**
+-dontwarn javax.naming.**
+-dontwarn javax.xml.stream.**
